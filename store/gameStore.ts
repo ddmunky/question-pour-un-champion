@@ -1,6 +1,29 @@
 import type { GameSettings, GameState, Player, Zone } from '@/types/game';
 import { create } from 'zustand';
 
+const STORAGE_KEY = 'qpuc-game-state';
+
+// Fonction pour charger l'état depuis localStorage
+const loadState = (): Partial<GameState> | null => {
+    if (typeof window === 'undefined') return null;
+    try {
+        const stored = localStorage.getItem(STORAGE_KEY);
+        if (stored) {
+            return JSON.parse(stored);
+        }
+    } catch (error) {
+        console.error('Erreur lors du chargement de l\'état:', error);
+    }
+    return null;
+};
+
+// Fonction pour sauvegarder l'état dans localStorage
+// Cette fonction sera définie après la création du store
+let saveStateFn: ((state: Partial<GameState>) => void) | null = null;
+
+// Charger l'état sauvegardé
+const savedState = loadState();
+
 const defaultZones: Zone[] = [
     { id: 1, startTime: 0, endTime: 20, points: 4, color: '#F4A340' }, // orange vif - Zone 4 pts
     { id: 2, startTime: 20, endTime: 35, points: 3, color: '#F9C552' }, // jaune/orange - Zone 3 pts
@@ -33,8 +56,7 @@ interface GameStore extends GameState {
     startGame: () => void;
 }
 
-export const useGameStore = create<GameStore>((set, get) => ({
-    // État initial
+const initialState: Partial<GameState> = {
     status: 'idle',
     currentTime: 0,
     isRunning: false,
@@ -46,9 +68,56 @@ export const useGameStore = create<GameStore>((set, get) => ({
     buzzerPressed: null,
     settings: defaultSettings,
     winner: null,
-    zoneOrientations: {}, // orientations fixes des zones (après mauvaise réponse)
+    zoneOrientations: {},
     playerNames: { A: 'Joueur A', B: 'Joueur B' },
     gameStarted: false,
+};
+
+// Fusionner avec l'état sauvegardé si disponible
+const mergedInitialState: GameState = savedState
+    ? ({
+          ...initialState,
+          ...savedState,
+          isRunning: false, // Toujours false après refresh
+          buzzerPressed: null, // Réinitialiser le buzzer
+      } as GameState)
+    : (initialState as GameState);
+
+export const useGameStore = create<GameStore>((set, get) => {
+    // Définir la fonction de sauvegarde maintenant que le store est créé
+    saveStateFn = (partialState: Partial<GameState>) => {
+        if (typeof window === 'undefined') return;
+        try {
+            // Récupérer l'état complet actuel et le fusionner avec les changements
+            const currentState = get();
+            const fullState: Partial<GameState> = {
+                ...currentState,
+                ...partialState,
+                isRunning: false, // Ne pas sauvegarder isRunning car le timer ne peut pas continuer après refresh
+                buzzerPressed: null, // Réinitialiser le buzzer après refresh
+            };
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(fullState));
+        } catch (error) {
+            console.error('Erreur lors de la sauvegarde de l\'état:', error);
+        }
+    };
+
+    return {
+        // État initial (avec données sauvegardées si disponibles)
+        status: mergedInitialState.status || 'idle',
+        currentTime: mergedInitialState.currentTime || 0,
+        isRunning: mergedInitialState.isRunning || false,
+        activeZone: mergedInitialState.activeZone || null,
+        previousZone: mergedInitialState.previousZone || null,
+        playerWithHand: mergedInitialState.playerWithHand || null,
+        initialPlayerWithHand: mergedInitialState.initialPlayerWithHand || null,
+        scores: mergedInitialState.scores || { A: 0, B: 0 },
+        buzzerPressed: mergedInitialState.buzzerPressed || null,
+        settings: mergedInitialState.settings || defaultSettings,
+        winner: mergedInitialState.winner || null,
+        zoneOrientations: mergedInitialState.zoneOrientations || {},
+        playerNames: mergedInitialState.playerNames || { A: 'Joueur A', B: 'Joueur B' },
+        gameStarted: mergedInitialState.gameStarted || false,
 
     // Actions
     startQuestion: (startingPlayer: Player) => {
@@ -63,7 +132,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
         // Blocs impairs (3, 1) → vers l'autre
         const firstZoneOwner = isEven ? initialPlayer : initialPlayer === 'A' ? 'B' : 'A';
 
-        set({
+        const newState = {
             status: 'question',
             currentTime: 0,
             isRunning: false,
@@ -72,7 +141,9 @@ export const useGameStore = create<GameStore>((set, get) => ({
             playerWithHand: firstZoneOwner, // La main va au propriétaire de la première zone
             buzzerPressed: null,
             zoneOrientations: {}, // Réinitialiser les orientations fixes
-        } as Partial<GameStore>);
+        };
+        set(newState as Partial<GameStore>);
+        if (saveStateFn) saveStateFn(newState as Partial<GameState>);
     },
 
     startTimer: () => {
@@ -169,12 +240,17 @@ export const useGameStore = create<GameStore>((set, get) => ({
             }
         }
 
-        set({
+        const newState = {
             currentTime: newTime,
             activeZone: newActiveZoneId,
             previousZone: state.activeZone,
             playerWithHand: newPlayerWithHand,
-        } as Partial<GameStore>);
+        };
+        set(newState as Partial<GameStore>);
+        // Sauvegarder périodiquement (toutes les secondes pour éviter trop d'écritures)
+        if (Math.floor(newTime * 10) % 10 === 0 && saveStateFn) {
+            saveStateFn(newState as Partial<GameState>);
+        }
     },
 
     pressBuzzer: (player: Player) => {
@@ -216,12 +292,14 @@ export const useGameStore = create<GameStore>((set, get) => ({
         // Vérifier la victoire
         const winner = newScores[state.buzzerPressed] >= 12 ? state.buzzerPressed : null;
 
-        set({
+        const newState = {
             scores: newScores,
             status: winner ? 'victory' : 'answered',
             winner,
             buzzerPressed: null,
-        });
+        };
+        set(newState as Partial<GameStore>);
+        if (saveStateFn) saveStateFn(newState as Partial<GameState>);
     },
 
     handleWrongAnswer: () => {
@@ -240,16 +318,18 @@ export const useGameStore = create<GameStore>((set, get) => ({
         };
         newZoneOrientations[state.activeZone] = otherPlayer;
 
-        set({
+        const newState = {
             playerWithHand: otherPlayer,
             buzzerPressed: null,
             isRunning: shouldContinue,
             zoneOrientations: newZoneOrientations,
-        } as Partial<GameStore>);
+        };
+        set(newState as Partial<GameStore>);
+        if (saveStateFn) saveStateFn(newState as Partial<GameState>);
     },
 
     nextQuestion: () => {
-        set({
+        const newState = {
             status: 'idle',
             currentTime: 0,
             isRunning: false,
@@ -259,11 +339,13 @@ export const useGameStore = create<GameStore>((set, get) => ({
             initialPlayerWithHand: null,
             buzzerPressed: null,
             zoneOrientations: {},
-        } as Partial<GameStore>);
+        };
+        set(newState as Partial<GameStore>);
+        if (saveStateFn) saveStateFn(newState as Partial<GameState>);
     },
 
     resetGame: () => {
-        set({
+        const newState = {
             status: 'idle',
             currentTime: 0,
             isRunning: false,
@@ -276,15 +358,24 @@ export const useGameStore = create<GameStore>((set, get) => ({
             winner: null,
             zoneOrientations: {},
             gameStarted: false,
-        } as Partial<GameStore>);
+        };
+        set(newState as Partial<GameStore>);
+        // Supprimer les données sauvegardées lors du reset
+        if (typeof window !== 'undefined') {
+            localStorage.removeItem(STORAGE_KEY);
+        }
     },
 
     setPlayerNames: (names: { A: string; B: string }) => {
-        set({ playerNames: names } as Partial<GameStore>);
+        const newState = { playerNames: names };
+        set(newState as Partial<GameStore>);
+        if (saveStateFn) saveStateFn(newState as Partial<GameState>);
     },
 
     startGame: () => {
-        set({ gameStarted: true } as Partial<GameStore>);
+        const newState = { gameStarted: true };
+        set(newState as Partial<GameStore>);
+        if (saveStateFn) saveStateFn(newState as Partial<GameState>);
     },
 
     updateSettings: (newSettings: Partial<GameSettings>) => {
@@ -294,9 +385,12 @@ export const useGameStore = create<GameStore>((set, get) => ({
     },
 
     setPlayerWithHand: (player: Player | null) => {
-        set({
+        const newState = {
             playerWithHand: player,
             initialPlayerWithHand: player, // Définir l'orientation initiale des blocs dès la sélection
-        });
+        };
+        set(newState as Partial<GameStore>);
+        if (saveStateFn) saveStateFn(newState as Partial<GameState>);
     },
-}));
+    };
+});

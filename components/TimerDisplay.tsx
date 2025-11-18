@@ -37,9 +37,19 @@ export default function TimerDisplay() {
     // Zones empilées verticalement (4 en haut, 1 en bas) - style Wii
     const zonesReversed = [...settings.zones].reverse();
 
-    // Fonction pour calculer la hauteur en fonction des points
+    // Fonction pour calculer la hauteur en fonction des points (responsive)
     const getHeightForPoints = (points: number): number => {
-        // 4 points = 240px, 3 = 200px, 2 = 160px, 1 = 140px
+        // Mobile: 4 points = 120px, 3 = 100px, 2 = 80px, 1 = 70px
+        // Desktop: 4 points = 240px, 3 = 200px, 2 = 160px, 1 = 140px
+        if (typeof window !== 'undefined' && window.innerWidth < 768) {
+            const heightMap: Record<number, number> = {
+                4: 120,
+                3: 100,
+                2: 80,
+                1: 70,
+            };
+            return heightMap[points] || 80;
+        }
         const heightMap: Record<number, number> = {
             4: 240,
             3: 200,
@@ -47,6 +57,17 @@ export default function TimerDisplay() {
             1: 140,
         };
         return heightMap[points] || 160;
+    };
+
+    // Fonction pour calculer la largeur (responsive)
+    const getWidth = (): string => {
+        if (typeof window !== 'undefined' && window.innerWidth < 768) {
+            return '280px';
+        }
+        if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+            return '320px';
+        }
+        return '360px';
     };
 
     // Fonction pour calculer le pourcentage de vidage pour une zone
@@ -91,7 +112,9 @@ export default function TimerDisplay() {
 
         // Translation horizontale uniquement (pas de rotation)
         // A = gauche (-), B = droite (+)
-        const translateX = orientation === 'A' ? -40 : 40;
+        // Réduire la translation sur mobile
+        const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
+        const translateX = orientation === 'A' ? (isMobile ? -20 : -40) : (isMobile ? 20 : 40);
 
         return {
             transform: `translateX(${translateX}px)`,
@@ -126,7 +149,7 @@ export default function TimerDisplay() {
                                 backgroundColor: isActive
                                     ? zone.color
                                     : `${zone.color}${isPast ? 'D9' : 'F2'}`,
-                                width: '360px',
+                                width: getWidth(),
                                 height: `${zoneHeight}px`,
                                 boxShadow: isActive
                                     ? `inset 0 0 30px rgba(255,255,255,0.3), 0 4px 15px rgba(0,0,0,0.4)`
@@ -157,10 +180,10 @@ export default function TimerDisplay() {
 
                             {/* Points au centre */}
                             <div className="relative z-10 text-center">
-                                <div className="text-7xl font-black text-white drop-shadow-lg">
+                                <div className="text-3xl sm:text-4xl md:text-5xl lg:text-6xl xl:text-7xl font-black text-white drop-shadow-lg">
                                     {zone.points}
                                 </div>
-                                <div className="text-base font-semibold text-white/90 uppercase tracking-wider">
+                                <div className="text-xs sm:text-sm md:text-base font-semibold text-white/90 uppercase tracking-wider">
                                     points
                                 </div>
                             </div>
